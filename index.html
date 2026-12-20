@@ -1,0 +1,974 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>LIGHT WARS AR – Real-World Multiplayer Combat</title>
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="https://unpkg.com/three@0.169.0/build/three.min.js"></script>
+  <style>
+:root {
+  --bg: #050b18;
+  --panel: rgba(9, 22, 46, 0.88);
+  --cyan: #00f0ff;
+  --blue: #2563eb;
+  --red: #ff3b5c;
+  --green: #16a34a;
+  --orange: #ff8a00;
+  --text: #e6f1ff;
+}
+* { box-sizing: border-box; touch-action: none; }
+html, body, #app { margin: 0; width: 100%; height: 100%; background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, sans-serif; overflow: hidden; }
+.screen { display: none; position: fixed; inset: 0; z-index: 10; }
+.screen.active { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 16px; }
+.angular-card { clip-path: polygon(0 12px, 12px 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%); }
+.panel { background: var(--panel); border: 1px solid rgba(0, 240, 255, 0.35); padding: 20px; width: min(520px, 95vw); max-height: 90vh; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+.glass-panel { background: rgba(6, 15, 34, 0.72); backdrop-filter: blur(8px); border: 1px solid rgba(0, 240, 255, 0.25); border-radius: 8px; padding: 8px 10px; }
+button, select, input { padding: 10px 14px; border-radius: 6px; border: 1px solid rgba(0, 240, 255, 0.4); background: #0b1936; color: var(--text); font-weight: 600; cursor: pointer; }
+.btn-primary { background: linear-gradient(90deg, var(--blue), var(--cyan)); color: #03101e; border: none; }
+.btn-cyan { background: var(--cyan); color: #03101e; border: none; }
+.btn-green { background: var(--green); color: #fff; border: none; }
+.btn-orange { background: var(--orange); color: #03101e; border: none; }
+.btn-outline { background: transparent; }
+.btn-small { padding: 6px 10px; font-size: 12px; }
+.btn-fire { width: 88px; height: 88px; border-radius: 50%; background: radial-gradient(circle, var(--orange), #b91c1c); border: 3px solid var(--cyan); color: #fff; font-size: 16px; }
+.hidden { display: none !important; }
+.top-bar { position: absolute; top: 12px; left: 12px; right: 12px; display: flex; justify-content: space-between; align-items: center; }
+.menu-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; width: min(640px, 94vw); }
+.pill { background: rgba(5, 16, 36, 0.85); border: 1px solid rgba(0, 240, 255, 0.4); padding: 4px 10px; border-radius: 999px; font-size: 12px; }
+.pill.blue { border-color: var(--cyan); }
+.pill.red { border-color: var(--red); }
+.progress-bar, .bar { height: 8px; background: rgba(255,255,255,0.12); border-radius: 4px; overflow: hidden; }
+#loading-fill, #hud-hp-bar, #revive-fill { height: 100%; background: var(--cyan); width: 100%; transition: width 0.2s; }
+.qr-img { width: 160px; height: 160px; align-self: center; border: 1px solid var(--cyan); }
+#ar-video, #ar-webgl-canvas, #ar-overlay-canvas { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+#ar-webgl-canvas { pointer-events: none; z-index: 1; }
+#ar-overlay-canvas { pointer-events: none; z-index: 2; }
+#screen-game.active > :not(video):not(canvas) { position: relative; z-index: 5; }
+.hud-top { position: fixed; top: 10px; left: 10px; right: 10px; display: flex; flex-wrap: wrap; gap: 6px; justify-content: space-between; }
+.hud-left { position: fixed; left: 10px; top: 64px; display: flex; flex-direction: column; gap: 8px; max-width: 210px; }
+.hud-center { position: fixed; inset: 0; pointer-events: none; display: flex; align-items: center; justify-content: center; }
+#crosshair { font-size: 28px; color: var(--cyan); text-shadow: 0 0 10px var(--cyan); }
+#hit-marker { position: absolute; font-size: 36px; color: var(--orange); font-weight: 900; }
+.hud-right { position: fixed; right: 10px; top: 64px; display: flex; flex-direction: column; gap: 6px; }
+.hud-bottom { position: fixed; bottom: 14px; left: 10px; right: 10px; display: flex; align-items: flex-end; justify-content: space-between; gap: 8px; }
+.row { display: flex; gap: 8px; }
+.danger { border-color: var(--red); }
+.badge-orange { color: var(--orange); font-weight: 700; font-size: 12px; letter-spacing: 0.08em; }
+.brand { font-weight: 800; letter-spacing: 0.08em; color: var(--cyan); }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <!-- Safety Briefing Banner -->
+    <div id="safety-modal" class="screen active">
+      <div class="panel angular-card">
+        <div class="badge-orange">SAFETY BRIEFING</div>
+        <h1>LIGHT WARS AR</h1>
+        <p>Fictional AR military laser-tag combat. Play strictly in safe, open, off-road areas. Never enter roads, traffic, or restricted zones.</p>
+        <button id="btn-accept-safety" class="btn-primary">ACKNOWLEDGE &amp; ENTER</button>
+      </div>
+    </div>
+
+    <!-- Loading Screen -->
+    <div id="screen-loading" class="screen">
+      <div class="panel angular-card">
+        <h2>INITIALIZING TACTICAL AR</h2>
+        <div class="progress-bar"><div id="loading-fill"></div></div>
+        <p id="loading-status">Checking WebXR &amp; WebGL...</p>
+      </div>
+    </div>
+
+    <!-- Main Menu -->
+    <div id="screen-menu" class="screen">
+      <header class="top-bar">
+        <div class="brand">LIGHT WARS AR</div>
+        <div id="conn-badge" class="pill">OFFLINE</div>
+      </header>
+      <div class="menu-grid">
+        <button data-nav="create-room" class="btn-primary">CREATE ROOM</button>
+        <button data-nav="join-room" class="btn-cyan">JOIN ROOM</button>
+        <button id="btn-quick-sim" class="btn-green">QUICK AR DEMO</button>
+        <button data-nav="modes" class="btn-outline">GAME MODES</button>
+        <button data-nav="profile" class="btn-outline">PLAYER PROFILE</button>
+        <button data-nav="leaderboard" class="btn-outline">LEADERBOARD</button>
+        <button data-nav="settings" class="btn-outline">SETTINGS &amp; CONTROLS</button>
+      </div>
+    </div>
+
+    <!-- Player Profile -->
+    <div id="screen-profile" class="screen">
+      <div class="panel angular-card">
+        <h2>PLAYER PROFILE</h2>
+        <label>Callsign <input id="profile-name" maxlength="24" value="Operator" /></label>
+        <label>Avatar
+          <select id="profile-avatar">
+            <option value="vanguard">Vanguard</option>
+            <option value="spectre">Spectre</option>
+            <option value="aegis">Aegis</option>
+          </select>
+        </label>
+        <div class="marker-card">
+          <div>AR Marker ID: <strong id="profile-marker">ARUCO-01</strong></div>
+          <canvas id="marker-preview" width="120" height="120"></canvas>
+        </div>
+        <button id="btn-save-profile" class="btn-primary">SAVE PROFILE</button>
+        <button data-nav="menu" class="btn-outline">BACK</button>
+      </div>
+    </div>
+
+    <!-- Choose Game Mode -->
+    <div id="screen-modes" class="screen">
+      <div class="panel angular-card">
+        <h2>GAME MODES</h2>
+        <ul class="mode-list">
+          <li><strong>Team Deathmatch:</strong> BLUE vs RED, friendly fire off.</li>
+          <li><strong>Solo Deathmatch:</strong> Last operator standing.</li>
+          <li><strong>Squad Battle:</strong> Up to 4 squads (BLUE, RED, ALPHA, OMEGA).</li>
+          <li><strong>Free-For-All:</strong> Every operator for themselves.</li>
+          <li><strong>Private Custom:</strong> Full host rule controls.</li>
+        </ul>
+        <button data-nav="menu" class="btn-outline">BACK</button>
+      </div>
+    </div>
+
+    <!-- Create Room -->
+    <div id="screen-create-room" class="screen">
+      <div class="panel angular-card">
+        <h2>CREATE ROOM</h2>
+        <label>Mode
+          <select id="cfg-mode">
+            <option value="team_deathmatch">Team Deathmatch</option>
+            <option value="solo_deathmatch">Solo Deathmatch</option>
+            <option value="squad_battle">Squad Battle</option>
+            <option value="free_for_all">Free-For-All</option>
+            <option value="private_custom">Private Custom</option>
+          </select>
+        </label>
+        <label>Max Players <input id="cfg-max-players" type="number" min="2" max="16" value="8" /></label>
+        <label>Duration (sec) <input id="cfg-duration" type="number" min="60" max="900" value="180" /></label>
+        <label>Teams <input id="cfg-teams" type="number" min="1" max="4" value="2" /></label>
+        <label>Lives <input id="cfg-lives" type="number" min="1" max="10" value="3" /></label>
+        <label>Revives / Player <input id="cfg-revives" type="number" min="0" max="5" value="3" /></label>
+        <button id="btn-create-room-submit" class="btn-primary">LAUNCH LOBBY</button>
+        <button data-nav="menu" class="btn-outline">BACK</button>
+      </div>
+    </div>
+
+    <!-- Join Room -->
+    <div id="screen-join-room" class="screen">
+      <div class="panel angular-card">
+        <h2>JOIN ROOM</h2>
+        <label>Room Code <input id="join-code" maxlength="8" placeholder="ABC123" /></label>
+        <label>Team
+          <select id="join-team">
+            <option value="BLUE">BLUE</option>
+            <option value="RED">RED</option>
+            <option value="ALPHA">ALPHA</option>
+            <option value="OMEGA">OMEGA</option>
+          </select>
+        </label>
+        <button id="btn-join-room-submit" class="btn-cyan">JOIN LOBBY</button>
+        <button data-nav="menu" class="btn-outline">BACK</button>
+      </div>
+    </div>
+
+    <!-- Multiplayer Lobby -->
+    <div id="screen-lobby" class="screen">
+      <div class="panel angular-card">
+        <h2>LOBBY – <span id="lobby-code">------</span></h2>
+        <img id="lobby-qr" alt="Room QR Code" class="qr-img" />
+        <div id="lobby-players" class="roster"></div>
+        <div class="row">
+          <button data-team="BLUE" class="btn-cyan">TEAM BLUE</button>
+          <button data-team="RED" class="btn-orange">TEAM RED</button>
+        </div>
+        <button id="btn-start-match" class="btn-green">START MATCH</button>
+        <button data-nav="menu" class="btn-outline">LEAVE</button>
+      </div>
+    </div>
+
+    <!-- Camera Permissions Screen -->
+    <div id="screen-camera" class="screen">
+      <div class="panel angular-card">
+        <h2>REAR CAMERA &amp; AR TRACKING</h2>
+        <p id="camera-msg">Requesting rear camera access for AR combat...</p>
+        <button id="btn-enable-camera" class="btn-primary">ENABLE CAMERA</button>
+        <button id="btn-fallback-sim" class="btn-outline">USE SIMULATION FALLBACK</button>
+      </div>
+    </div>
+
+    <!-- AR Gameplay Screen -->
+    <div id="screen-game" class="screen">
+      <video id="ar-video" autoplay playsinline muted></video>
+      <canvas id="ar-webgl-canvas"></canvas>
+      <canvas id="ar-overlay-canvas"></canvas>
+
+      <div class="hud-top">
+        <div class="pill" id="hud-timer">03:00</div>
+        <div class="pill blue">BLUE <span id="hud-score-blue">0</span></div>
+        <div class="pill red">RED <span id="hud-score-red">0</span></div>
+        <div class="pill" id="hud-alive">ALIVE: 0</div>
+        <div class="pill" id="hud-tracking">TRACK: SEARCHING</div>
+        <button id="btn-pause" class="btn-small">PAUSE</button>
+      </div>
+
+      <div class="hud-left">
+        <div id="hud-squad" class="glass-panel"></div>
+        <div id="hud-revive-alert" class="revive-banner hidden">
+          <span>TEAMMATE DOWNED</span>
+          <button id="btn-revive-hold" class="btn-green">HOLD TO REVIVE (5s)</button>
+          <div class="progress-bar"><div id="revive-fill"></div></div>
+        </div>
+      </div>
+
+      <div class="hud-center">
+        <div id="crosshair">+</div>
+        <div id="hit-marker" class="hidden">✕</div>
+        <div id="countdown-banner" class="hidden">3</div>
+      </div>
+
+      <div class="hud-right">
+        <button id="btn-reload" class="btn-small">RELOAD</button>
+        <button data-ability="energy_shield" class="btn-small">SHIELD</button>
+        <button data-ability="scanner_pulse" class="btn-small">SCAN</button>
+        <button data-ability="medkit" class="btn-small">MEDKIT</button>
+        <button data-ability="smoke_effect" class="btn-small">SMOKE</button>
+        <button data-ability="speed_boost" class="btn-small">SPEED</button>
+        <button id="btn-minimap-toggle" class="btn-small">MAP</button>
+        <canvas id="minimap-canvas" width="110" height="110" class="hidden"></canvas>
+      </div>
+
+      <div class="hud-bottom">
+        <div class="vitals glass-panel">
+          <div>HP <span id="hud-hp">100</span></div>
+          <div class="bar"><div id="hud-hp-bar"></div></div>
+          <div>SHIELD <span id="hud-shield">0</span></div>
+          <div>AMMO <span id="hud-ammo">20</span></div>
+        </div>
+        <select id="hud-weapon">
+          <option value="standard_pistol">Standard Pistol</option>
+          <option value="laser_pistol">Laser Pistol</option>
+          <option value="burst_blaster">Burst Blaster</option>
+          <option value="energy_rifle">Energy Rifle</option>
+          <option value="plasma_blaster">Plasma Blaster</option>
+        </select>
+        <button id="btn-fire" class="btn-fire">FIRE</button>
+      </div>
+    </div>
+
+    <!-- Pause / Downed / Eliminated / Results / Leaderboard / Settings -->
+    <div id="screen-pause" class="screen">
+      <div class="panel angular-card">
+        <h2>MATCH PAUSED</h2>
+        <button id="btn-resume" class="btn-primary">RESUME</button>
+        <button data-nav="menu" class="btn-outline">MAIN MENU</button>
+      </div>
+    </div>
+
+    <div id="screen-downed" class="screen">
+      <div class="panel angular-card danger">
+        <h2>DOWNED – AWAITING REVIVE</h2>
+        <p>Bleed-out in <span id="bleedout-sec">20</span>s</p>
+      </div>
+    </div>
+
+    <div id="screen-eliminated" class="screen">
+      <div class="panel angular-card">
+        <h2>ELIMINATED</h2>
+        <p>Spectating remaining operators.</p>
+        <button data-nav="menu" class="btn-outline">MAIN MENU</button>
+      </div>
+    </div>
+
+    <div id="screen-results" class="screen">
+      <div class="panel angular-card">
+        <h2>MATCH RESULTS</h2>
+        <p id="results-winner"></p>
+        <div id="results-table"></div>
+        <button id="btn-play-again" class="btn-green">PLAY AGAIN</button>
+        <button data-nav="lobby" class="btn-cyan">RETURN TO LOBBY</button>
+        <button data-nav="menu" class="btn-outline">MAIN MENU</button>
+      </div>
+    </div>
+
+    <div id="screen-leaderboard" class="screen">
+      <div class="panel angular-card">
+        <h2>GLOBAL LEADERBOARD</h2>
+        <div id="leaderboard-list"></div>
+        <button data-nav="menu" class="btn-outline">BACK</button>
+      </div>
+    </div>
+
+    <div id="screen-settings" class="screen">
+      <div class="panel angular-card">
+        <h2>SETTINGS &amp; CONTROLS</h2>
+        <label><input type="checkbox" id="cfg-audio" checked /> Tactical Audio (Web Audio API)</label>
+        <label><input type="checkbox" id="cfg-battery" /> Battery-Saver Frame Cap (30 FPS)</label>
+        <button data-nav="menu" class="btn-outline">BACK</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+// === MarkerTracker ===
+class MarkerTracker {
+  constructor(options = {}) {
+    this.confidenceThreshold = options.confidenceThreshold ?? 0.62;
+    this.canvas = document.createElement('canvas');
+    this.ctx = this.canvas.getContext('2d', { willReadFrequently: true });
+    this.registeredMarkers = new Map();
+    this.lastDetections = [];
+  }
+
+  setRegisteredMarkers(players = []) {
+    this.registeredMarkers.clear();
+    for (const p of players) {
+      if (p.markerId) {
+        this.registeredMarkers.set(p.markerId, p);
+      }
+    }
+  }
+
+  detectFrame(videoEl, width, height) {
+    if (!videoEl || videoEl.readyState < 2 || !width || !height) {
+      return { detections: [], status: 'NO_VIDEO' };
+    }
+
+    const sampleW = 160;
+    const sampleH = 90;
+    this.canvas.width = sampleW;
+    this.canvas.height = sampleH;
+    this.ctx.drawImage(videoEl, 0, 0, sampleW, sampleH);
+
+    const frame = this.ctx.getImageData(0, 0, sampleW, sampleH).data;
+    const gridCols = 8;
+    const gridRows = 5;
+    const cellW = Math.floor(sampleW / gridCols);
+    const cellH = Math.floor(sampleH / gridRows);
+
+    const candidates = [];
+    for (let r = 0; r < gridRows; r += 1) {
+      for (let c = 0; c < gridCols; c += 1) {
+        let darkCount = 0;
+        let brightCount = 0;
+        let total = 0;
+        for (let y = r * cellH; y < (r + 1) * cellH; y += 2) {
+          for (let x = c * cellW; x < (c + 1) * cellW; x += 2) {
+            const idx = (y * sampleW + x) * 4;
+            const lum = 0.299 * frame[idx] + 0.587 * frame[idx + 1] + 0.114 * frame[idx + 2];
+            if (lum < 55) darkCount += 1;
+            if (lum > 195) brightCount += 1;
+            total += 1;
+          }
+        }
+        const contrastScore = (darkCount + brightCount) / Math.max(1, total);
+        if (darkCount > total * 0.25 && brightCount > total * 0.18 && contrastScore > 0.52) {
+          candidates.push({
+            nx: (c + 0.5) / gridCols,
+            ny: (r + 0.5) / gridRows,
+            confidence: Math.min(0.96, 0.55 + contrastScore * 0.4),
+          });
+        }
+      }
+    }
+
+    const markerIds = Array.from(this.registeredMarkers.keys());
+    const detections = [];
+    candidates.slice(0, markerIds.length).forEach((cand, idx) => {
+      const markerId = markerIds[idx];
+      const player = this.registeredMarkers.get(markerId);
+      if (!player || cand.confidence < this.confidenceThreshold) return;
+      detections.push({
+        markerId,
+        player,
+        nx: cand.nx,
+        ny: cand.ny,
+        confidence: Number(cand.confidence.toFixed(2)),
+        distanceMeters: Number((8 + (1 - cand.confidence) * 28).toFixed(1)),
+      });
+    });
+
+    this.lastDetections = detections;
+    return {
+      detections,
+      status: detections.length > 0 ? 'LOCKED' : 'SEARCHING',
+    };
+  }
+}
+
+// === SocketClient ===
+class SocketClient {
+  constructor() {
+    this.socket = null;
+    this.connected = false;
+    this.handlers = new Map();
+  }
+
+  connect() {
+    if (this.socket) return this.socket;
+    if (typeof window.io !== 'function') {
+      console.warn('Socket.IO client library not loaded; running in standalone fallback mode.');
+      return null;
+    }
+    this.socket = window.io({ reconnection: true, reconnectionAttempts: 10, reconnectionDelay: 800 });
+
+    this.socket.on('connect', () => {
+      this.connected = true;
+      this.emitLocal('connection', { connected: true });
+    });
+
+    this.socket.on('disconnect', () => {
+      this.connected = false;
+      this.emitLocal('connection', { connected: false });
+    });
+
+    const events = [
+      'room:state',
+      'match:countdown',
+      'match:started',
+      'match:ended',
+      'combat:hit',
+      'combat:shield_blocked',
+      'player:downed',
+      'player:eliminated',
+      'revive:started',
+      'revive:progress',
+      'revive:interrupted',
+      'revive:completed',
+      'ability:activated',
+    ];
+    for (const ev of events) {
+      this.socket.on(ev, (data) => this.emitLocal(ev, data));
+    }
+    return this.socket;
+  }
+
+  on(event, fn) {
+    if (!this.handlers.has(event)) this.handlers.set(event, new Set());
+    this.handlers.get(event).add(fn);
+  }
+
+  emitLocal(event, data) {
+    const set = this.handlers.get(event);
+    if (!set) return;
+    for (const fn of set) fn(data);
+  }
+
+  emit(event, payload, cb) {
+    if (!this.socket) {
+      if (typeof cb === 'function') cb({ ok: false, error: 'NO_SERVER_CONNECTION' });
+      return;
+    }
+    this.socket.emit(event, payload, cb);
+  }
+}
+
+// === SoundEngine ===
+class SoundEngine {
+  constructor() {
+    this.ctx = null;
+    this.enabled = true;
+  }
+  beep(freq = 660, duration = 0.08, type = 'sawtooth') {
+    if (!this.enabled) return;
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    if (!this.ctx) this.ctx = new AudioCtx();
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = type;
+    osc.frequency.value = freq;
+    gain.gain.value = 0.08;
+    osc.connect(gain);
+    gain.connect(this.ctx.destination);
+    osc.start();
+    osc.stop(this.ctx.currentTime + duration);
+  }
+}
+
+const STORAGE_KEY = 'light_wars_ar_profile_v1';
+const defaultProfile = {
+  playerId: crypto.randomUUID ? crypto.randomUUID() : `p-${Math.random().toString(36).slice(2)}`,
+  name: 'Operator',
+  avatar: 'vanguard',
+  markerId: 'ARUCO-01',
+};
+
+// === LightWarsARApp ===
+class LightWarsARApp {
+  constructor() {
+    this.profile = this.loadProfile();
+    this.socketClient = new SocketClient();
+    this.tracker = new MarkerTracker({ confidenceThreshold: 0.62 });
+    this.sound = new SoundEngine();
+    this.roomState = null;
+    this.ammo = 20;
+    this.maxAmmo = 20;
+    this.simulationMode = false;
+    this.loopActive = false;
+    this.three = { scene: null, camera: null, renderer: null, gun: null };
+    this.bindEvents();
+    this.checkQueryRoom();
+    this.runLoading();
+  }
+
+  loadProfile() {
+    try {
+      return { ...defaultProfile, ...JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}') };
+    } catch {
+      return { ...defaultProfile };
+    }
+  }
+
+  saveProfile() {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(this.profile));
+  }
+
+  showScreen(id) {
+    document.querySelectorAll('.screen').forEach((el) => el.classList.remove('active'));
+    const target = document.getElementById(`screen-${id}`) || document.getElementById(id);
+    if (target) target.classList.add('active');
+  }
+
+  checkQueryRoom() {
+    const params = new URLSearchParams(window.location.search);
+    const room = params.get('room');
+    if (room) {
+      document.getElementById('join-code').value = room.toUpperCase();
+    }
+  }
+
+  runLoading() {
+    this.showScreen('loading');
+    const fill = document.getElementById('loading-fill');
+    const status = document.getElementById('loading-status');
+    const steps = [
+      [30, 'Connecting Socket.IO multiplayer...'],
+      [65, 'Initializing Three.js WebGL weapon rig...'],
+      [100, 'Ready.'],
+    ];
+    let i = 0;
+    const tick = () => {
+      const [pct, text] = steps[i];
+      fill.style.width = `${pct}%`;
+      status.textContent = text;
+      i += 1;
+      if (i < steps.length) setTimeout(tick, 200);
+      else {
+        this.initSocket();
+        this.initThree();
+        this.drawMarkerPreview();
+        this.showScreen('safety-modal');
+      }
+    };
+    tick();
+  }
+
+  initSocket() {
+    this.socketClient.connect();
+    this.socketClient.on('connection', ({ connected }) => {
+      const badge = document.getElementById('conn-badge');
+      badge.textContent = connected ? 'ONLINE' : 'RECONNECTING';
+    });
+
+    this.socketClient.on('room:state', (state) => {
+      this.roomState = state;
+      this.tracker.setRegisteredMarkers(state.players || []);
+      this.renderLobby(state);
+      this.renderHud(state);
+    });
+
+    this.socketClient.on('match:countdown', ({ seconds }) => {
+      this.showScreen('game');
+      const banner = document.getElementById('countdown-banner');
+      banner.textContent = String(seconds);
+      banner.classList.remove('hidden');
+    });
+
+    this.socketClient.on('match:started', () => {
+      document.getElementById('countdown-banner').classList.add('hidden');
+      this.sound.beep(880, 0.2, 'triangle');
+      this.startLoop();
+    });
+
+    this.socketClient.on('combat:hit', (hit) => {
+      if (hit.attackerId === this.profile.playerId) {
+        this.flashHitMarker();
+        this.sound.beep(hit.isCritical ? 1320 : 980, 0.06, 'square');
+      }
+    });
+
+    this.socketClient.on('player:downed', ({ playerId, bleedoutRemaining }) => {
+      if (playerId === this.profile.playerId) {
+        document.getElementById('bleedout-sec').textContent = String(bleedoutRemaining);
+        this.showScreen('downed');
+      } else {
+        document.getElementById('hud-revive-alert').classList.remove('hidden');
+      }
+    });
+
+    this.socketClient.on('revive:completed', ({ targetId }) => {
+      document.getElementById('hud-revive-alert').classList.add('hidden');
+      if (targetId === this.profile.playerId) this.showScreen('game');
+      this.sound.beep(520, 0.25, 'sine');
+    });
+
+    this.socketClient.on('player:eliminated', ({ playerId }) => {
+      if (playerId === this.profile.playerId) this.showScreen('eliminated');
+    });
+
+    this.socketClient.on('match:ended', (summary) => {
+      this.loopActive = false;
+      this.renderResults(summary);
+      this.showScreen('results');
+    });
+  }
+
+  initThree() {
+    const canvas = document.getElementById('ar-webgl-canvas');
+    if (!window.THREE || !canvas) return;
+    const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 100);
+    const light = new THREE.DirectionalLight(0x00f0ff, 2);
+    light.position.set(2, 4, 3);
+    scene.add(light);
+
+    const gun = new THREE.Group();
+    const body = new THREE.Mesh(
+      new THREE.BoxGeometry(0.12, 0.16, 0.55),
+      new THREE.MeshStandardMaterial({ color: 0x16325b, metalness: 0.7, roughness: 0.25 })
+    );
+    const barrel = new THREE.Mesh(
+      new THREE.BoxGeometry(0.05, 0.05, 0.35),
+      new THREE.MeshStandardMaterial({ color: 0x00f0ff, emissive: 0x00a8cc })
+    );
+    barrel.position.set(0, 0.04, -0.35);
+    gun.add(body, barrel);
+    gun.position.set(0.42, -0.36, -0.9);
+    scene.add(gun);
+
+    this.three = { scene, camera, renderer, gun };
+  }
+
+  drawMarkerPreview() {
+    const c = document.getElementById('marker-preview');
+    if (!c) return;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, 120, 120);
+    ctx.fillStyle = '#050b18';
+    ctx.fillRect(10, 10, 100, 100);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(28, 28, 64, 64);
+    ctx.fillStyle = '#050b18';
+    ctx.fillRect(42, 42, 20, 20);
+    ctx.fillRect(70, 70, 18, 18);
+  }
+
+  async enableCamera() {
+    const msg = document.getElementById('camera-msg');
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' } },
+        audio: false,
+      });
+      const video = document.getElementById('ar-video');
+      video.srcObject = stream;
+      this.simulationMode = false;
+      this.showScreen('game');
+      this.startLoop();
+    } catch (err) {
+      msg.textContent = `Camera unavailable (${err.message}). Use Simulation Fallback.`;
+    }
+  }
+
+  bindEvents() {
+    document.getElementById('btn-accept-safety').addEventListener('click', () => this.showScreen('menu'));
+
+    document.querySelectorAll('[data-nav]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nav = btn.dataset.nav;
+        if (nav === 'leaderboard') this.loadLeaderboard();
+        this.showScreen(nav);
+      });
+    });
+
+    document.getElementById('btn-quick-sim').addEventListener('click', () => {
+      this.simulationMode = true;
+      this.roomState = {
+        roomCode: 'DEMO',
+        status: 'ACTIVE',
+        remainingSec: 180,
+        scores: { BLUE: 0, RED: 0 },
+        players: [
+          { playerId: this.profile.playerId, name: this.profile.name, team: 'BLUE', hp: 100, maxHp: 100, shield: 0, status: 'ALIVE', markerId: this.profile.markerId },
+          { playerId: 'bot-1', name: 'Target-Red', team: 'RED', hp: 100, maxHp: 100, shield: 0, status: 'ALIVE', markerId: 'ARUCO-02' }
+        ]
+      };
+      this.tracker.setRegisteredMarkers(this.roomState.players);
+      this.renderHud(this.roomState);
+      this.showScreen('camera');
+    });
+
+    document.getElementById('btn-save-profile').addEventListener('click', () => {
+      this.profile.name = document.getElementById('profile-name').value.trim() || 'Operator';
+      this.profile.avatar = document.getElementById('profile-avatar').value;
+      this.saveProfile();
+      this.showScreen('menu');
+    });
+
+    document.getElementById('btn-create-room-submit').addEventListener('click', () => {
+      const config = {
+        mode: document.getElementById('cfg-mode').value,
+        maxPlayers: Number(document.getElementById('cfg-max-players').value),
+        durationSec: Number(document.getElementById('cfg-duration').value),
+        teamsCount: Number(document.getElementById('cfg-teams').value),
+        livesPerPlayer: Number(document.getElementById('cfg-lives').value),
+        revivesPerPlayer: Number(document.getElementById('cfg-revives').value),
+      };
+      this.socketClient.emit('room:create', config, (res) => {
+        if (!res?.ok) {
+          alert('No backend server connected. Run node server.js or use Quick AR Demo.');
+          return;
+        }
+        this.joinRoom(res.roomCode, 'BLUE');
+      });
+    });
+
+    document.getElementById('btn-join-room-submit').addEventListener('click', () => {
+      const code = document.getElementById('join-code').value.trim().toUpperCase();
+      const team = document.getElementById('join-team').value;
+      this.joinRoom(code, team);
+    });
+
+    document.querySelectorAll('[data-team]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.socketClient.emit('room:team', { team: btn.dataset.team });
+      });
+    });
+
+    document.getElementById('btn-start-match').addEventListener('click', () => {
+      this.socketClient.emit('match:start');
+      this.showScreen('camera');
+    });
+
+    document.getElementById('btn-enable-camera').addEventListener('click', () => this.enableCamera());
+    document.getElementById('btn-fallback-sim').addEventListener('click', () => {
+      this.simulationMode = true;
+      this.showScreen('game');
+      this.startLoop();
+    });
+
+    document.getElementById('btn-fire').addEventListener('click', () => this.fireWeapon());
+    document.getElementById('btn-reload').addEventListener('click', () => {
+      this.ammo = this.maxAmmo;
+      this.sound.beep(420, 0.12, 'triangle');
+      this.renderHud(this.roomState);
+    });
+
+    document.querySelectorAll('[data-ability]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.socketClient.emit('ability:use', { abilityId: btn.dataset.ability });
+      });
+    });
+
+    document.getElementById('hud-weapon').addEventListener('change', (e) => {
+      this.socketClient.emit('player:weapon', { weaponId: e.target.value });
+    });
+
+    document.getElementById('btn-pause').addEventListener('click', () => {
+      this.socketClient.emit('match:pause');
+      this.showScreen('pause');
+    });
+    document.getElementById('btn-resume').addEventListener('click', () => {
+      this.socketClient.emit('match:pause');
+      this.showScreen('game');
+    });
+
+    document.getElementById('btn-revive-hold').addEventListener('pointerdown', () => {
+      const downed = (this.roomState?.players || []).find(
+        (p) => p.status === 'DOWNED' && p.playerId !== this.profile.playerId
+      );
+      if (downed) this.socketClient.emit('revive:start', { targetPlayerId: downed.playerId });
+    });
+
+    document.getElementById('btn-minimap-toggle').addEventListener('click', () => {
+      document.getElementById('minimap-canvas').classList.toggle('hidden');
+    });
+
+    document.getElementById('cfg-audio').addEventListener('change', (e) => {
+      this.sound.enabled = e.target.checked;
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'Space') {
+        e.preventDefault();
+        this.fireWeapon();
+      } else if (e.code === 'KeyR') {
+        this.ammo = this.maxAmmo;
+        this.renderHud(this.roomState);
+      }
+    });
+  }
+
+  joinRoom(roomCode, team) {
+    this.socketClient.emit(
+      'room:join',
+      {
+        roomCode,
+        playerId: this.profile.playerId,
+        name: this.profile.name,
+        avatar: this.profile.avatar,
+        markerId: this.profile.markerId,
+        team,
+      },
+      (res) => {
+        if (!res?.ok) {
+          alert(`Join failed: ${res?.error || 'UNKNOWN'}`);
+          return;
+        }
+        this.roomState = res.state;
+        this.renderLobby(res.state);
+        this.fetchQr(roomCode);
+        this.showScreen('lobby');
+      }
+    );
+  }
+
+  async fetchQr(roomCode) {
+    try {
+      const r = await fetch(`/api/rooms/${encodeURIComponent(roomCode)}/qr`);
+      const data = await r.json();
+      if (data.qrDataUrl) document.getElementById('lobby-qr').src = data.qrDataUrl;
+    } catch {}
+  }
+
+  fireWeapon() {
+    if (this.ammo <= 0) return;
+    this.ammo -= 1;
+    this.sound.beep(740, 0.07, 'sawtooth');
+    if (this.three.gun) {
+      this.three.gun.position.z = -0.72;
+      setTimeout(() => {
+        if (this.three.gun) this.three.gun.position.z = -0.9;
+      }, 80);
+    }
+
+    const det = this.tracker.lastDetections.find((d) => Math.abs(d.nx - 0.5) < 0.16 && Math.abs(d.ny - 0.5) < 0.18);
+    const payload = {
+      shotId: `${this.profile.playerId}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      weaponId: document.getElementById('hud-weapon').value,
+      targetMarkerId: det ? det.markerId : null,
+      trackingConfidence: det ? det.confidence : 0,
+      distanceMeters: det ? det.distanceMeters : 0,
+      aimOffset: det ? Math.hypot(det.nx - 0.5, det.ny - 0.5) : 1,
+    };
+
+    this.socketClient.emit('combat:fire', payload);
+    this.renderHud(this.roomState);
+  }
+
+  flashHitMarker() {
+    const el = document.getElementById('hit-marker');
+    el.classList.remove('hidden');
+    setTimeout(() => el.classList.add('hidden'), 140);
+  }
+
+  renderLobby(state) {
+    if (!state) return;
+    document.getElementById('lobby-code').textContent = state.roomCode;
+    const roster = document.getElementById('lobby-players');
+    roster.innerHTML = (state.players || [])
+      .map((p) => `<div>[${p.team}] ${p.name} (${p.markerId}) – ${p.connected ? 'ONLINE' : 'OFFLINE'}</div>`)
+      .join('');
+  }
+
+  renderHud(state) {
+    if (!state) return;
+    const mins = String(Math.floor(state.remainingSec / 60)).padStart(2, '0');
+    const secs = String(state.remainingSec % 60).padStart(2, '0');
+    document.getElementById('hud-timer').textContent = `${mins}:${secs}`;
+    document.getElementById('hud-score-blue').textContent = state.scores?.BLUE ?? 0;
+    document.getElementById('hud-score-red').textContent = state.scores?.RED ?? 0;
+    const alive = (state.players || []).filter((p) => p.status !== 'ELIMINATED').length;
+    document.getElementById('hud-alive').textContent = `ALIVE: ${alive}`;
+
+    const me = (state.players || []).find((p) => p.playerId === this.profile.playerId);
+    if (me) {
+      document.getElementById('hud-hp').textContent = String(me.hp);
+      document.getElementById('hud-hp-bar').style.width = `${(me.hp / me.maxHp) * 100}%`;
+      document.getElementById('hud-shield').textContent = String(me.shield);
+    }
+    document.getElementById('hud-ammo').textContent = String(this.ammo);
+
+    document.getElementById('hud-squad').innerHTML = (state.players || [])
+      .map((p) => `<div><strong>${p.name}</strong> [${p.team}] ${p.hp}HP (${p.status})</div>`)
+      .join('');
+  }
+
+  renderResults(summary) {
+    document.getElementById('results-winner').textContent = `Winner: ${summary.winningTeam || 'Draw'}`;
+    const rows = (summary.standings || [])
+      .map(
+        (s, i) =>
+          `<div>#${i + 1} ${s.playerName} [${s.team}] – Score ${s.score} | K:${s.eliminations} A:${s.assists} DMG:${s.damageDealt} REV:${s.revivesPerformed} ACC:${s.accuracy}%</div>`
+      )
+      .join('');
+    document.getElementById('results-table').innerHTML = rows;
+  }
+
+  async loadLeaderboard() {
+    try {
+      const r = await fetch('/api/leaderboard');
+      const data = await r.json();
+      document.getElementById('leaderboard-list').innerHTML = (data.leaderboard || [])
+        .map((row, i) => `<div>#${i + 1} ${row.playerName} – ${row.score} PTS (${row.eliminations} ELIMS)</div>`)
+        .join('');
+    } catch {
+      document.getElementById('leaderboard-list').innerHTML = '<div>Connect to the Node.js backend to load the live leaderboard.</div>';
+    }
+  }
+
+  startLoop() {
+    if (this.loopActive) return;
+    this.loopActive = true;
+    const video = document.getElementById('ar-video');
+    const overlay = document.getElementById('ar-overlay-canvas');
+    const octx = overlay.getContext('2d');
+
+    const frame = () => {
+      if (!this.loopActive) return;
+      overlay.width = window.innerWidth;
+      overlay.height = window.innerHeight;
+      octx.clearRect(0, 0, overlay.width, overlay.height);
+
+      const detResult = this.tracker.detectFrame(video, overlay.width, overlay.height);
+      document.getElementById('hud-tracking').textContent = `TRACK: ${this.simulationMode ? 'SIM' : detResult.status}`;
+
+      for (const d of detResult.detections) {
+        const x = d.nx * overlay.width;
+        const y = d.ny * overlay.height;
+        octx.strokeStyle = d.player.team === 'RED' ? '#ff3b5c' : '#00f0ff';
+        octx.lineWidth = 2;
+        octx.strokeRect(x - 45, y - 45, 90, 90);
+        octx.fillStyle = '#e6f1ff';
+        octx.fillText(`${d.player.name} (${d.confidence}) ${d.distanceMeters}m`, x - 45, y - 52);
+      }
+
+      if (this.three.renderer && this.three.scene && this.three.camera) {
+        this.three.renderer.render(this.three.scene, this.three.camera);
+      }
+
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  }
+}
+
+new LightWarsARApp();
+  </script>
+</body>
+</html>
