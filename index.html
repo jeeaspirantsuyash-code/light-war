@@ -87,6 +87,75 @@ button, select, input { padding: 10px 14px; border-radius: 6px; border: 1px soli
   #screen-game #btn-fire { width: 66px; height: 66px; min-height: 66px; min-width: 66px; }
   #screen-game .hud-left { top: 62px; }
 }
+/* Mobile HUD repair: override the generic screen child positioning rule */
+#screen-game.active > .hud-top,
+#screen-game.active > .hud-left,
+#screen-game.active > .hud-right,
+#screen-game.active > .hud-bottom,
+#screen-game.active > .hud-center {
+  position: fixed !important;
+  z-index: 20 !important;
+}
+#screen-game.active > .hud-top {
+  top: max(8px, env(safe-area-inset-top)) !important;
+  left: 8px !important; right: 8px !important;
+  display: flex; flex-wrap: wrap; justify-content: center; gap: 5px;
+}
+#screen-game.active > .hud-left {
+  top: 76px !important; left: 8px !important;
+  max-width: min(38vw, 150px);
+}
+#screen-game.active > .hud-right {
+  top: 42% !important; right: 8px !important; left: auto !important;
+  bottom: auto !important;
+  display: grid !important; grid-template-columns: repeat(2, minmax(66px, 1fr));
+  gap: 6px; width: min(164px, 46vw);
+  align-items: stretch; justify-items: stretch;
+}
+#screen-game.active > .hud-right button {
+  width: 100%; min-width: 0; min-height: 39px;
+  padding: 7px 4px; font-size: 11px; line-height: 1.1;
+  border-radius: 9px; background: rgba(5,16,36,.94);
+  box-shadow: 0 3px 10px rgba(0,0,0,.3);
+}
+#screen-game.active > .hud-right #minimap-canvas {
+  grid-column: 1 / -1; justify-self: end;
+  max-width: 110px; max-height: 110px;
+}
+#screen-game.active > .hud-bottom {
+  left: 8px !important; right: 96px !important;
+  bottom: max(12px, env(safe-area-inset-bottom)) !important;
+  display: flex; flex-direction: row; justify-content: flex-start;
+  align-items: flex-end; gap: 6px;
+}
+#screen-game .vitals {
+  flex: 0 0 94px; min-width: 0; max-width: 104px;
+  font-size: 11px; line-height: 1.35; padding: 7px 8px;
+}
+#screen-game #hud-weapon {
+  flex: 1 1 auto; width: 1px; min-width: 0; max-width: none;
+  font-size: 10px; padding: 9px 5px;
+}
+#screen-game.active > .hud-bottom #btn-fire {
+  position: fixed !important;
+  right: 10px !important; bottom: max(12px, env(safe-area-inset-bottom)) !important;
+  width: 76px; height: 76px; min-width: 76px; min-height: 76px;
+  border-radius: 50%; font-size: 14px; font-weight: 900;
+  z-index: 25; touch-action: manipulation;
+  box-shadow: 0 0 0 5px rgba(255,138,0,.12), 0 0 22px rgba(255,138,0,.55);
+}
+@media (max-width: 390px) {
+  #screen-game.active > .hud-right { width: 150px; grid-template-columns: repeat(2, minmax(62px,1fr)); }
+  #screen-game.active > .hud-right button { min-height: 36px; font-size: 10px; }
+  #screen-game .vitals { flex-basis: 86px; font-size: 10px; }
+  #screen-game #hud-weapon { font-size: 9px; }
+}
+@media (max-height: 520px) {
+  #screen-game.active > .hud-right { top: 74px !important; width: 150px; gap: 4px; }
+  #screen-game.active > .hud-right button { min-height: 30px; padding: 4px; }
+  #screen-game.active > .hud-bottom { bottom: 8px !important; }
+  #screen-game.active > .hud-bottom #btn-fire { bottom: 8px !important; width: 64px; height: 64px; min-width: 64px; min-height: 64px; }
+}
   </style>
 </head>
 <body>
@@ -531,41 +600,59 @@ class SoundEngine {
     osc.start();
     osc.stop(ctx.currentTime + duration + 0.015);
   }
-  fire() {
+  fire(weaponId = 'standard_pistol') {
     if (!this.enabled) return;
     const ctx = this.getContext();
     if (!ctx) return;
     const now = ctx.currentTime;
-    // Layered descending energy zap with a short noisy attack.
-    const osc = ctx.createOscillator();
-    const sub = ctx.createOscillator();
-    const gain = ctx.createGain();
-    const subGain = ctx.createGain();
-    const filter = ctx.createBiquadFilter();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(920, now);
-    osc.frequency.exponentialRampToValueAtTime(170, now + 0.22);
-    sub.type = 'triangle';
-    sub.frequency.setValueAtTime(180, now);
-    sub.frequency.exponentialRampToValueAtTime(65, now + 0.18);
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(2600, now);
-    filter.frequency.exponentialRampToValueAtTime(420, now + 0.22);
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(0.16, now + 0.012);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
-    subGain.gain.setValueAtTime(0.0001, now);
-    subGain.gain.exponentialRampToValueAtTime(0.12, now + 0.01);
-    subGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.19);
-    osc.connect(filter);
-    filter.connect(gain);
-    gain.connect(ctx.destination);
-    sub.connect(subGain);
-    subGain.connect(ctx.destination);
-    osc.start(now);
-    sub.start(now);
-    osc.stop(now + 0.25);
-    sub.stop(now + 0.2);
+    const profiles = {
+      standard_pistol: { start: 190, end: 58, duration: 0.16, tone: 115, volume: 0.19 },
+      laser_pistol: { start: 760, end: 130, duration: 0.21, tone: 180, volume: 0.14 },
+      burst_blaster: { start: 260, end: 72, duration: 0.13, tone: 145, volume: 0.2 },
+      energy_rifle: { start: 330, end: 82, duration: 0.19, tone: 155, volume: 0.2 },
+      plasma_blaster: { start: 540, end: 95, duration: 0.26, tone: 210, volume: 0.17 }
+    };
+    const p = profiles[weaponId] || profiles.standard_pistol;
+    // Original synthesized arcade blaster: short noise crack, low punch and metallic tail.
+    const length = Math.floor(ctx.sampleRate * 0.11);
+    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < length; i++) {
+      const decay = Math.pow(1 - i / length, 3.2);
+      data[i] = (Math.random() * 2 - 1) * decay;
+    }
+    const noise = ctx.createBufferSource();
+    const noiseFilter = ctx.createBiquadFilter();
+    const noiseGain = ctx.createGain();
+    noise.buffer = buffer;
+    noiseFilter.type = 'lowpass';
+    noiseFilter.frequency.setValueAtTime(4200, now);
+    noiseFilter.frequency.exponentialRampToValueAtTime(650, now + 0.095);
+    noiseGain.gain.setValueAtTime(0.0001, now);
+    noiseGain.gain.exponentialRampToValueAtTime(0.22, now + 0.004);
+    noiseGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.105);
+    noise.connect(noiseFilter); noiseFilter.connect(noiseGain); noiseGain.connect(ctx.destination);
+    const body = ctx.createOscillator();
+    const bodyGain = ctx.createGain();
+    body.type = 'triangle';
+    body.frequency.setValueAtTime(p.start, now);
+    body.frequency.exponentialRampToValueAtTime(p.end, now + p.duration);
+    bodyGain.gain.setValueAtTime(0.0001, now);
+    bodyGain.gain.exponentialRampToValueAtTime(p.volume, now + 0.006);
+    bodyGain.gain.exponentialRampToValueAtTime(0.0001, now + p.duration);
+    body.connect(bodyGain); bodyGain.connect(ctx.destination);
+    const tail = ctx.createOscillator();
+    const tailGain = ctx.createGain();
+    tail.type = 'square';
+    tail.frequency.setValueAtTime(p.tone, now + 0.012);
+    tail.frequency.exponentialRampToValueAtTime(Math.max(45, p.tone * 0.42), now + 0.105);
+    tailGain.gain.setValueAtTime(0.0001, now);
+    tailGain.gain.exponentialRampToValueAtTime(0.055, now + 0.014);
+    tailGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
+    tail.connect(tailGain); tailGain.connect(ctx.destination);
+    noise.start(now); noise.stop(now + 0.11);
+    body.start(now); body.stop(now + p.duration + 0.01);
+    tail.start(now); tail.stop(now + 0.13);
   }
   hit() {
     this.beep(1180, 0.07, 'square');
@@ -938,7 +1025,7 @@ class LightWarsARApp {
   fireWeapon() {
     if (this.ammo <= 0) return;
     this.ammo -= 1;
-    this.sound.fire();
+    this.sound.fire(document.getElementById('hud-weapon').value);
     if (this.three.gun) {
       this.three.gun.position.z = -0.72;
       setTimeout(() => {
