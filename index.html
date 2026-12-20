@@ -411,7 +411,7 @@ class SocketClient {
       console.warn('Socket.IO client library not loaded; running in standalone fallback mode.');
       return null;
     }
-    this.socket = window.io({ reconnection: true, reconnectionAttempts: 10, reconnectionDelay: 800 });
+    this.socket = window.io(BACKEND_URL, { reconnection: true, reconnectionAttempts: 10, reconnectionDelay: 800 });
 
     this.socket.on('connect', () => {
       this.connected = true;
@@ -487,6 +487,7 @@ class SoundEngine {
   }
 }
 
+const BACKEND_URL = 'https://light-war-api.onrender.com';
 const STORAGE_KEY = 'light_wars_ar_profile_v1';
 const defaultProfile = {
   playerId: crypto.randomUUID ? crypto.randomUUID() : `p-${Math.random().toString(36).slice(2)}`,
@@ -840,7 +841,7 @@ class LightWarsARApp {
 
   async fetchQr(roomCode) {
     try {
-      const r = await fetch(`/api/rooms/${encodeURIComponent(roomCode)}/qr`);
+      const r = await fetch(`${BACKEND_URL}/api/rooms/${encodeURIComponent(roomCode)}/qr`);
       const data = await r.json();
       if (data.qrDataUrl) document.getElementById('lobby-qr').src = data.qrDataUrl;
     } catch {}
@@ -922,7 +923,7 @@ class LightWarsARApp {
 
   async loadLeaderboard() {
     try {
-      const r = await fetch('/api/leaderboard');
+      const r = await fetch(`${BACKEND_URL}/api/leaderboard`);
       const data = await r.json();
       document.getElementById('leaderboard-list').innerHTML = (data.leaderboard || [])
         .map((row, i) => `<div>#${i + 1} ${row.playerName} – ${row.score} PTS (${row.eliminations} ELIMS)</div>`)
