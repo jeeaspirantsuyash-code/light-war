@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>LIGHT WARS AR – Real-World Multiplayer Combat</title>
-  <script src="/socket.io/socket.io.js"></script>
+  <script src="https://light-war-api.onrender.com/socket.io/socket.io.js"></script>
   <script src="https://unpkg.com/three@0.169.0/build/three.min.js"></script>
   <style>
 :root {
@@ -439,19 +439,26 @@ class SocketClient {
   connect() {
     if (this.socket) return this.socket;
     if (typeof window.io !== 'function') {
-      console.warn('Socket.IO client library not loaded; running in standalone fallback mode.');
+      console.error('Socket.IO client library failed to load from the backend.');
+      this.emitLocal('connection', { connected: false, error: 'CLIENT_LIBRARY_NOT_LOADED' });
       return null;
     }
-    this.socket = window.io(BACKEND_URL, { reconnection: true, reconnectionAttempts: 10, reconnectionDelay: 800 });
+    this.socket = window.io(BACKEND_URL, { transports: ['websocket', 'polling'], reconnection: true, reconnectionAttempts: 10, reconnectionDelay: 1000, timeout: 10000 });
 
     this.socket.on('connect', () => {
       this.connected = true;
       this.emitLocal('connection', { connected: true });
     });
 
-    this.socket.on('disconnect', () => {
+    this.socket.on('disconnect', (reason) => {
       this.connected = false;
-      this.emitLocal('connection', { connected: false });
+      this.emitLocal('connection', { connected: false, error: reason });
+    });
+
+    this.socket.on('connect_error', (error) => {
+      this.connected = false;
+      console.error('Backend connection failed:', error.message);
+      this.emitLocal('connection', { connected: false, error: error.message });
     });
 
     const events = [
@@ -646,11 +653,13 @@ class LightWarsARApp {
   }
 
   initSocket() {
-    this.socketClient.connect();
-    this.socketClient.on('connection', ({ connected }) => {
-      const badge = document.getElementById('conn-badge');
-      badge.textContent = connected ? 'ONLINE' : 'RECONNECTING';
+    const badge = document.getElementById('conn-badge');
+    badge.textContent = 'CONNECTING...';
+    this.socketClient.on('connection', ({ connected, error }) => {
+      badge.textContent = connected ? 'BACKEND ONLINE' : (error === 'CLIENT_LIBRARY_NOT_LOADED' ? 'CLIENT ERROR' : 'RECONNECTING...');
+      badge.title = error ? String(error) : 'Connected to multiplayer backend';
     });
+    this.socketClient.connect();
 
     this.socketClient.on('room:state', (state) => {
       this.roomState = state;
