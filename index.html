@@ -42,6 +42,9 @@ button, select, input { padding: 10px 14px; border-radius: 6px; border: 1px soli
 #loading-fill, #hud-hp-bar, #revive-fill { height: 100%; background: var(--cyan); width: 100%; transition: width 0.2s; }
 .qr-img { width: 160px; height: 160px; align-self: center; border: 1px solid var(--cyan); }
 #ar-video, #ar-webgl-canvas, #ar-overlay-canvas { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+#ar-video { display: none; z-index: 9; background: #050b18; }
+body.camera-active #ar-video { display: block; }
+#screen-game { background: transparent; }
 #ar-webgl-canvas { pointer-events: none; z-index: 1; }
 #ar-overlay-canvas { pointer-events: none; z-index: 2; }
 #screen-game.active > :not(video):not(canvas) { position: relative; z-index: 5; }
@@ -298,9 +301,11 @@ button, select, input { padding: 10px 14px; border-radius: 6px; border: 1px soli
       </div>
     </div>
 
+    <!-- Shared live camera feed stays visible behind the lobby and gameplay HUD -->
+    <video id="ar-video" autoplay playsinline muted></video>
+
     <!-- AR Gameplay Screen -->
     <div id="screen-game" class="screen">
-      <video id="ar-video" autoplay playsinline muted></video>
       <canvas id="ar-webgl-canvas"></canvas>
       <canvas id="ar-overlay-canvas"></canvas>
 
@@ -606,53 +611,62 @@ class SoundEngine {
     if (!ctx) return;
     const now = ctx.currentTime;
     const profiles = {
-      standard_pistol: { start: 190, end: 58, duration: 0.16, tone: 115, volume: 0.19 },
-      laser_pistol: { start: 760, end: 130, duration: 0.21, tone: 180, volume: 0.14 },
-      burst_blaster: { start: 260, end: 72, duration: 0.13, tone: 145, volume: 0.2 },
-      energy_rifle: { start: 330, end: 82, duration: 0.19, tone: 155, volume: 0.2 },
-      plasma_blaster: { start: 540, end: 95, duration: 0.26, tone: 210, volume: 0.17 }
+      standard_pistol: { crack: 0.23, bass: 78, tail: 0.10, cutoff: 5200 },
+      laser_pistol: { crack: 0.13, bass: 115, tail: 0.17, cutoff: 3600 },
+      burst_blaster: { crack: 0.25, bass: 68, tail: 0.08, cutoff: 5800 },
+      energy_rifle: { crack: 0.28, bass: 62, tail: 0.12, cutoff: 6200 },
+      plasma_blaster: { crack: 0.18, bass: 92, tail: 0.22, cutoff: 4300 }
     };
     const p = profiles[weaponId] || profiles.standard_pistol;
-    // Original synthesized arcade blaster: short noise crack, low punch and metallic tail.
-    const length = Math.floor(ctx.sampleRate * 0.11);
+
+    // Layered, original game SFX: sharp report, low-frequency thump and short outdoor-style tail.
+    const length = Math.floor(ctx.sampleRate * 0.19);
     const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
     const data = buffer.getChannelData(0);
     for (let i = 0; i < length; i++) {
-      const decay = Math.pow(1 - i / length, 3.2);
-      data[i] = (Math.random() * 2 - 1) * decay;
+      const t = i / length;
+      const envelope = Math.pow(1 - t, 4.8);
+      data[i] = (Math.random() * 2 - 1) * envelope;
     }
-    const noise = ctx.createBufferSource();
-    const noiseFilter = ctx.createBiquadFilter();
-    const noiseGain = ctx.createGain();
-    noise.buffer = buffer;
-    noiseFilter.type = 'lowpass';
-    noiseFilter.frequency.setValueAtTime(4200, now);
-    noiseFilter.frequency.exponentialRampToValueAtTime(650, now + 0.095);
-    noiseGain.gain.setValueAtTime(0.0001, now);
-    noiseGain.gain.exponentialRampToValueAtTime(0.22, now + 0.004);
-    noiseGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.105);
-    noise.connect(noiseFilter); noiseFilter.connect(noiseGain); noiseGain.connect(ctx.destination);
-    const body = ctx.createOscillator();
-    const bodyGain = ctx.createGain();
-    body.type = 'triangle';
-    body.frequency.setValueAtTime(p.start, now);
-    body.frequency.exponentialRampToValueAtTime(p.end, now + p.duration);
-    bodyGain.gain.setValueAtTime(0.0001, now);
-    bodyGain.gain.exponentialRampToValueAtTime(p.volume, now + 0.006);
-    bodyGain.gain.exponentialRampToValueAtTime(0.0001, now + p.duration);
-    body.connect(bodyGain); bodyGain.connect(ctx.destination);
+    const report = ctx.createBufferSource();
+    report.buffer = buffer;
+    const band = ctx.createBiquadFilter();
+    band.type = 'bandpass';
+    band.frequency.setValueAtTime(p.cutoff, now);
+    band.frequency.exponentialRampToValueAtTime(780, now + 0.16);
+    band.Q.value = 0.72;
+    const reportGain = ctx.createGain();
+    reportGain.gain.setValueAtTime(0.0001, now);
+    reportGain.gain.exponentialRampToValueAtTime(p.crack, now + 0.002);
+    reportGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
+    report.connect(band); band.connect(reportGain); reportGain.connect(ctx.destination);
+
+    const thump = ctx.createOscillator();
+    const thumpFilter = ctx.createBiquadFilter();
+    thumpFilter.type = 'lowpass';
+    thumpFilter.frequency.value = 190;
+    const thumpGain = ctx.createGain();
+    thump.type = 'sine';
+    thump.frequency.setValueAtTime(112, now);
+    thump.frequency.exponentialRampToValueAtTime(p.bass, now + 0.085);
+    thumpGain.gain.setValueAtTime(0.0001, now);
+    thumpGain.gain.exponentialRampToValueAtTime(0.32, now + 0.004);
+    thumpGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
+    thump.connect(thumpFilter); thumpFilter.connect(thumpGain); thumpGain.connect(ctx.destination);
+
     const tail = ctx.createOscillator();
     const tailGain = ctx.createGain();
-    tail.type = 'square';
-    tail.frequency.setValueAtTime(p.tone, now + 0.012);
-    tail.frequency.exponentialRampToValueAtTime(Math.max(45, p.tone * 0.42), now + 0.105);
+    tail.type = 'triangle';
+    tail.frequency.setValueAtTime(420, now + 0.025);
+    tail.frequency.exponentialRampToValueAtTime(95, now + 0.24 + p.tail);
     tailGain.gain.setValueAtTime(0.0001, now);
-    tailGain.gain.exponentialRampToValueAtTime(0.055, now + 0.014);
-    tailGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
+    tailGain.gain.exponentialRampToValueAtTime(0.075, now + 0.03);
+    tailGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.24 + p.tail);
     tail.connect(tailGain); tailGain.connect(ctx.destination);
-    noise.start(now); noise.stop(now + 0.11);
-    body.start(now); body.stop(now + p.duration + 0.01);
-    tail.start(now); tail.stop(now + 0.13);
+
+    report.start(now); report.stop(now + 0.19);
+    thump.start(now); thump.stop(now + 0.17);
+    tail.start(now); tail.stop(now + 0.27 + p.tail);
   }
   hit() {
     this.beep(1180, 0.07, 'square');
@@ -703,6 +717,8 @@ class LightWarsARApp {
     document.querySelectorAll('.screen').forEach((el) => el.classList.remove('active'));
     const target = document.getElementById(`screen-${id}`) || document.getElementById(id);
     if (target) target.classList.add('active');
+    // Keep the camera feed visible behind lobby/game screens once the player grants access.
+    document.body.classList.toggle('camera-active', Boolean(this.cameraStream) && ['lobby', 'game', 'pause', 'results'].includes(id));
   }
 
   checkQueryRoom() {
@@ -756,16 +772,22 @@ class LightWarsARApp {
     });
 
     this.socketClient.on('match:countdown', ({ seconds }) => {
-      this.showScreen('game');
-      const banner = document.getElementById('countdown-banner');
-      banner.textContent = String(seconds);
-      banner.classList.remove('hidden');
+      // Do not switch to the gameplay screen before camera permission is granted.
+      this.showScreen('camera');
+      const msg = document.getElementById('camera-msg');
+      msg.textContent = `Match starting in ${seconds}s. Enable your camera to enter the arena.`;
     });
 
     this.socketClient.on('match:started', () => {
       document.getElementById('countdown-banner').classList.add('hidden');
       this.sound.beep(880, 0.2, 'triangle');
-      this.startLoop();
+      if (this.cameraStream) {
+        this.showScreen('game');
+        this.startLoop();
+      } else {
+        this.showScreen('camera');
+        document.getElementById('camera-msg').textContent = 'Match is live. Tap ENABLE CAMERA to show your live camera view.';
+      }
     });
 
     this.socketClient.on('combat:hit', (hit) => {
@@ -846,18 +868,40 @@ class LightWarsARApp {
 
   async enableCamera() {
     const msg = document.getElementById('camera-msg');
+    const video = document.getElementById('ar-video');
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: 'environment' } },
-        audio: false,
-      });
-      const video = document.getElementById('ar-video');
-      video.srcObject = stream;
+      if (!navigator.mediaDevices?.getUserMedia) {
+        throw new Error('Camera API unavailable. Open this game in Chrome over HTTPS.');
+      }
+      if (!this.cameraStream) {
+        this.cameraStream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: {
+            facingMode: { ideal: 'environment' },
+            width: { ideal: 1280 },
+            height: { ideal: 720 }
+          }
+        });
+      }
+      video.srcObject = this.cameraStream;
+      video.muted = true;
+      video.setAttribute('playsinline', '');
+      await video.play();
       this.simulationMode = false;
+      document.body.classList.add('camera-active');
       this.showScreen('game');
       this.startLoop();
     } catch (err) {
-      msg.textContent = `Camera unavailable (${err.message}). Use Simulation Fallback.`;
+      console.error('Camera startup failed:', err);
+      const reason = err.name === 'NotAllowedError'
+        ? 'Camera permission denied. Allow Camera for this site in Chrome settings.'
+        : err.name === 'NotFoundError'
+          ? 'No camera was found on this device.'
+          : err.name === 'NotReadableError'
+            ? 'Camera is busy in another app. Close other camera apps and retry.'
+            : (err.message || 'Unknown camera error');
+      msg.textContent = `Camera unavailable: ${reason}`;
+      this.showScreen('camera');
     }
   }
 
@@ -874,6 +918,9 @@ class LightWarsARApp {
 
     document.getElementById('btn-quick-sim').addEventListener('click', () => {
       this.simulationMode = true;
+      this.cameraStream?.getTracks().forEach((track) => track.stop());
+      this.cameraStream = null;
+      document.body.classList.remove('camera-active');
       this.roomState = {
         roomCode: 'DEMO',
         status: 'ACTIVE',
@@ -934,6 +981,9 @@ class LightWarsARApp {
     document.getElementById('btn-enable-camera').addEventListener('click', () => this.enableCamera());
     document.getElementById('btn-fallback-sim').addEventListener('click', () => {
       this.simulationMode = true;
+      this.cameraStream?.getTracks().forEach((track) => track.stop());
+      this.cameraStream = null;
+      document.body.classList.remove('camera-active');
       this.showScreen('game');
       this.startLoop();
     });
