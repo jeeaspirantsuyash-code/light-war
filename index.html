@@ -56,6 +56,37 @@ button, select, input { padding: 10px 14px; border-radius: 6px; border: 1px soli
 .danger { border-color: var(--red); }
 .badge-orange { color: var(--orange); font-weight: 700; font-size: 12px; letter-spacing: 0.08em; }
 .brand { font-weight: 800; letter-spacing: 0.08em; color: var(--cyan); }
+
+/* Camera HUD: thumb-friendly layout for phones */
+#screen-game { background: #050b18; }
+#screen-game .hud-top { z-index: 8; top: max(8px, env(safe-area-inset-top)); left: 10px; right: 10px; align-items: center; }
+#screen-game .hud-left, #screen-game .hud-right, #screen-game .hud-bottom { z-index: 8; }
+#screen-game .hud-right { top: 76px; right: 10px; align-items: flex-end; }
+#screen-game .hud-right button { min-height: 38px; min-width: 74px; padding: 8px 10px; background: rgba(5, 16, 36, .88); border-color: rgba(0,240,255,.65); }
+#screen-game .hud-bottom { bottom: max(12px, env(safe-area-inset-bottom)); }
+#screen-game .vitals { min-width: 104px; }
+#screen-game #btn-fire { min-width: 82px; min-height: 82px; box-shadow: 0 0 18px rgba(255,138,0,.5); touch-action: manipulation; }
+#screen-game #hud-weapon { max-width: 150px; min-width: 0; }
+@media (max-width: 600px) {
+  #screen-game .hud-top { gap: 5px; justify-content: center; }
+  #screen-game .hud-top .pill { font-size: 11px; padding: 5px 8px; }
+  #screen-game .hud-top #btn-pause { min-height: 32px; }
+  #screen-game .hud-left { left: 8px; top: 76px; max-width: min(42vw, 150px); }
+  #screen-game #hud-squad { font-size: 10px; padding: 6px; max-height: 110px; overflow: auto; }
+  #screen-game .hud-right { top: 76px; right: 8px; gap: 6px; }
+  #screen-game .hud-right button { min-width: 64px; min-height: 34px; padding: 6px 7px; font-size: 11px; }
+  #screen-game .hud-bottom { left: 8px; right: 8px; bottom: max(10px, env(safe-area-inset-bottom)); align-items: flex-end; gap: 6px; }
+  #screen-game .vitals { min-width: 88px; max-width: 104px; font-size: 11px; padding: 6px 8px; }
+  #screen-game #hud-weapon { width: min(34vw, 132px); font-size: 10px; padding: 8px 5px; }
+  #screen-game #btn-fire { width: 76px; height: 76px; min-width: 76px; min-height: 76px; font-size: 14px; }
+  #screen-game #crosshair { font-size: 30px; }
+}
+@media (max-height: 520px) {
+  #screen-game .hud-right { top: 62px; gap: 4px; }
+  #screen-game .hud-right button { min-height: 29px; padding: 4px 7px; }
+  #screen-game #btn-fire { width: 66px; height: 66px; min-height: 66px; min-width: 66px; }
+  #screen-game .hud-left { top: 62px; }
+}
   </style>
 </head>
 <body>
@@ -470,20 +501,68 @@ class SoundEngine {
     this.ctx = null;
     this.enabled = true;
   }
+  getContext() {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return null;
+    if (!this.ctx) this.ctx = new AudioCtx();
+    if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+    return this.ctx;
+  }
   beep(freq = 660, duration = 0.08, type = 'sawtooth') {
     if (!this.enabled) return;
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    if (!AudioCtx) return;
-    if (!this.ctx) this.ctx = new AudioCtx();
-    const osc = this.ctx.createOscillator();
-    const gain = this.ctx.createGain();
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
     osc.type = type;
     osc.frequency.value = freq;
-    gain.gain.value = 0.08;
+    gain.gain.setValueAtTime(0.0001, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.075, ctx.currentTime + 0.008);
+    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + duration);
     osc.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(ctx.destination);
     osc.start();
-    osc.stop(this.ctx.currentTime + duration);
+    osc.stop(ctx.currentTime + duration + 0.015);
+  }
+  fire() {
+    if (!this.enabled) return;
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Layered descending energy zap with a short noisy attack.
+    const osc = ctx.createOscillator();
+    const sub = ctx.createOscillator();
+    const gain = ctx.createGain();
+    const subGain = ctx.createGain();
+    const filter = ctx.createBiquadFilter();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(920, now);
+    osc.frequency.exponentialRampToValueAtTime(170, now + 0.22);
+    sub.type = 'triangle';
+    sub.frequency.setValueAtTime(180, now);
+    sub.frequency.exponentialRampToValueAtTime(65, now + 0.18);
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(2600, now);
+    filter.frequency.exponentialRampToValueAtTime(420, now + 0.22);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.16, now + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
+    subGain.gain.setValueAtTime(0.0001, now);
+    subGain.gain.exponentialRampToValueAtTime(0.12, now + 0.01);
+    subGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.19);
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    sub.connect(subGain);
+    subGain.connect(ctx.destination);
+    osc.start(now);
+    sub.start(now);
+    osc.stop(now + 0.25);
+    sub.stop(now + 0.2);
+  }
+  hit() {
+    this.beep(1180, 0.07, 'square');
+    setTimeout(() => this.beep(1560, 0.055, 'triangle'), 55);
   }
 }
 
@@ -596,7 +675,7 @@ class LightWarsARApp {
     this.socketClient.on('combat:hit', (hit) => {
       if (hit.attackerId === this.profile.playerId) {
         this.flashHitMarker();
-        this.sound.beep(hit.isCritical ? 1320 : 980, 0.06, 'square');
+        this.sound.hit();
       }
     });
 
@@ -850,7 +929,7 @@ class LightWarsARApp {
   fireWeapon() {
     if (this.ammo <= 0) return;
     this.ammo -= 1;
-    this.sound.beep(740, 0.07, 'sawtooth');
+    this.sound.fire();
     if (this.three.gun) {
       this.three.gun.position.z = -0.72;
       setTimeout(() => {
